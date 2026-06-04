@@ -2,7 +2,10 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Versioned Windows TFM (vs. plain net10.0-windows) so the WinRT projection is
+         available — needed for Windows.Security.Credentials.UI.UserConsentVerifier
+         (the Windows Hello "verify it's you" prompt gating the password change). -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <!-- WinForms is enabled only for the tray-balloon NotifyIcon (no NuGet needed). -->
     <UseWindowsForms>true</UseWindowsForms>

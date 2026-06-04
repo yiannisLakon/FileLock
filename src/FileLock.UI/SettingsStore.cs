@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FileLock.Core;
 
 namespace FileLock.UI;
 
@@ -52,7 +53,9 @@ public sealed class SettingsStore
     /// <summary>Encrypts and persists a new default password.</summary>
     public void SetPassword(string password)
     {
-        ArgumentException.ThrowIfNullOrEmpty(password);
+        ArgumentNullException.ThrowIfNull(password);
+        // Backstop: never persist a default that breaks policy, whatever the caller did.
+        PasswordPolicy.Ensure(password);
 
         byte[] plain = Encoding.UTF8.GetBytes(password);
         try

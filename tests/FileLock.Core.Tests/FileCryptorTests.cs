@@ -61,6 +61,25 @@ public sealed class FileCryptorTests : IDisposable
     }
 
     [Fact]
+    public void Unlock_IsNeverBlockedByPasswordPolicy()
+    {
+        // The length policy applies only when SETTING a password (UI/CLI), never at the crypto
+        // layer — an existing file must always be openable, even if locked with a password that
+        // would fail today's policy. This guards that invariant explicitly.
+        Assert.NotNull(PasswordPolicy.Validate("ab")); // 'ab' would be rejected when setting
+        byte[] original = RandomBytes(1024);
+        string input = WriteInput("legacy.txt", original);
+        string locked = input + FileFormat.LockedExtension;
+
+        _cryptor.Lock(input, locked, "ab");
+        string outDir = Path.Combine(_dir, "out");
+        Directory.CreateDirectory(outDir);
+        string restored = _cryptor.Unlock(locked, outDir, "ab");
+
+        Assert.Equal(original, File.ReadAllBytes(restored));
+    }
+
+    [Fact]
     public void Unlock_WrongPassword_Throws()
     {
         string input = WriteInput("secret.txt", RandomBytes(1024));

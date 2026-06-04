@@ -27,6 +27,15 @@ public sealed class WrongPasswordException : FileLockException
     public WrongPasswordException() : base("Wrong password, or the file was changed.") { }
 }
 
+/// <summary>
+/// A password supplied when setting/changing the default (or on the command line) doesn't meet
+/// <see cref="PasswordPolicy"/>. Never thrown on unlock — existing files always stay openable.
+/// </summary>
+public sealed class InvalidPasswordException : FileLockException
+{
+    public InvalidPasswordException(string message) : base(message) { }
+}
+
 /// <summary>The input exceeds the v1 in-memory size limit.</summary>
 public sealed class FileTooLargeException : FileLockException
 {

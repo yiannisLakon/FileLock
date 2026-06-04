@@ -21,7 +21,8 @@ users — no crypto jargon in the UI.
 - A locked file's header also stores the **user name of whoever locked it** (tamper-evident),
   so you can tell who locked a file later.
 - Results of a shortcut drop pop up as a **tray notification**. Running the app with no file
-  (just double-clicking it) opens a small window to set the password or open the backup folder.
+  (just double-clicking it) opens a small window to set or change the password, or open the
+  backup folder.
 
 ## Cryptography
 
@@ -44,7 +45,8 @@ it without breaking files locked today. See `FileFormat.cs` for the exact on-dis
 > The default password is stored in `settings.json` in the app folder, encrypted with
 > Windows **DPAPI** (current-user scope). The app folder is treated as trusted — the
 > password's job is to protect files **in transit** (USB, email, network), not at rest on
-> your own machine.
+> your own machine. Changing the password asks for a quick **Windows Hello** confirmation
+> (PIN / fingerprint / face) first; if Hello isn't set up, the change just proceeds.
 
 ### Limits (v1)
 
@@ -53,7 +55,8 @@ it without breaking files locked today. See `FileFormat.cs` for the exact on-dis
 
 ## Tech stack
 
-- **.NET 10**, WPF, C# (latest language version).
+- **.NET 10**, WPF, C# (latest language version). Runs on **Windows 10 (version 2004)** or
+  Windows 11; on older builds it shows a friendly message and exits.
 - Crypto hot paths avoid heap churn: small secrets (salt/nonce/tag/key) and the variable
   header use `stackalloc`, large plaintext/ciphertext buffers come from `ArrayPool<byte>`
   (and are zeroed before return), the file is read straight into the payload buffer via
@@ -104,7 +107,7 @@ dotnet run --project src/FileLock.UI/FileLock.UI.csproj
 Or launch the built executable directly:
 
 ```
-src/FileLock.UI/bin/Debug/net10.0-windows/FileLock.exe
+src/FileLock.UI/bin/Debug/net10.0-windows10.0.19041.0/FileLock.exe
 ```
 
 ## Usage
@@ -112,7 +115,7 @@ src/FileLock.UI/bin/Debug/net10.0-windows/FileLock.exe
 **One-time setup**
 
 1. Launch FileLock (double-click `FileLock.exe`, no file).
-2. Set and confirm your password, then **Save password**.
+2. Set and confirm your password (at least **8 characters**), then **Set password**.
 3. Create a shortcut to `FileLock.exe` (right-click → *Create shortcut*) and put it on the
    Desktop. (Optional: drop the shortcut into `shell:sendto` to get a "Send To → FileLock"
    entry.)
@@ -137,9 +140,9 @@ FileLock asks you to set one, saves it, then carries on.
 FileLock.exe --password <pw> file1 file2 ...   # also: -p, --password=<pw>
 ```
 
-The password is used for that run and, if no default is saved yet, stored as the default.
-(A password on the command line is visible to other processes — prefer the saved default
-for everyday interactive use.)
+The password is used for that run and, if no default is saved yet, stored as the default. It
+must meet the same length rule (at least 8 characters). (A password on the command line is
+visible to other processes — prefer the saved default for everyday interactive use.)
 
 Plain-language end-user instructions in Greek: [ΟΔΗΓΙΕΣ.pdf](ΟΔΗΓΙΕΣ.pdf).
 

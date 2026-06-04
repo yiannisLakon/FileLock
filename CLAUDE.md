@@ -21,6 +21,11 @@ passed on the command line — `FileLock.exe --password <pw> <files…>` (also `
 `--password=<pw>`) — which is used for that run and saved as the default if none exists yet
 (`App.ParseArgs` / `App.ResolvePassword`). Note a CLI password is visible to other processes.
 
+Whenever a password is **set** (window, first-run prompt, or `--password`) it must satisfy
+`PasswordPolicy` (8–1024 chars) — the GUI/prompt validate inline, the CLI refuses an out-of-policy
+`--password`, and `SettingsStore.SetPassword` re-checks as a backstop. The policy is **never**
+applied on unlock, so already-locked files always stay openable.
+
 ## Architecture
 
 ```
@@ -45,10 +50,16 @@ Key files:
 - `src/FileLock.Core/BackupStore.cs` — `.backup` folder + `ledger.jsonl` (timestamp-prefixed backup names)
 - `src/FileLock.Core/LedgerEntry.cs` / `LockedFileInfo.cs` — ledger record (+ STJ source-gen) / header peek result
 - `src/FileLock.Core/KeyDerivation.cs` — PBKDF2 wrapper (span-based, writes into a destination)
-- `src/FileLock.Core/Exceptions.cs` — `BadFormatException`, `WrongPasswordException`, `FileTooLargeException`
-- `src/FileLock.UI/App.xaml.cs` — CLI-vs-window branching, headless processing, tray balloon, Fluent `ThemeMode`
+- `src/FileLock.Core/PasswordPolicy.cs` — length rules for *setting* a password (min 8, max 1024 chars);
+  `Validate` (→ friendly message or null) / `Ensure` (→ throws). Never applied on unlock.
+- `src/FileLock.Core/Exceptions.cs` — `BadFormatException`, `WrongPasswordException`, `FileTooLargeException`, `InvalidPasswordException`
+- `src/FileLock.UI/App.xaml.cs` — CLI-vs-window branching, headless processing, tray balloon, Fluent
+  `ThemeMode`, and a minimum-Windows guard (shows a friendly message and exits on builds < 19041)
 - `src/FileLock.UI/SettingsStore.cs` — DPAPI-protected default password in `settings.json`
-- `src/FileLock.UI/MainWindow.xaml(.cs)` — settings window (set password, drop zone, open backup folder)
+- `src/FileLock.UI/MainWindow.xaml(.cs)` — settings window, two states: a password-setup view
+  (first run) and a drop-zone view (once a password is set) with an `Open backup folder` button
+  and a `Change password` button. Changing the password is gated by a Windows Hello prompt
+  (`UserConsentVerifier`); if Hello isn't set up, the change is allowed (trusted-account model).
 
 ## Commands
 
@@ -58,7 +69,9 @@ dotnet test  FileLock.sln          # all tests must pass before any change is "d
 dotnet run --project src/FileLock.UI/FileLock.UI.csproj   # launch the app
 ```
 
-Targets `net10.0` (Core/Tests) and `net10.0-windows` (UI). The SDK is pinned in
+Targets `net10.0` (Core/Tests) and `net10.0-windows10.0.19041.0` (UI — the versioned
+Windows TFM, vs. plain `net10.0-windows`, so the WinRT projection is available for the
+Windows Hello password-change prompt). The SDK is pinned in
 `global.json` to .NET 10. If the `dotnet` on PATH is older, it will refuse with a
 "version required" message — install the .NET 10 SDK (the WindowsDesktop runtime is needed
 to run the WPF app). Do not lower `TargetFramework` to make an older SDK work.
@@ -71,7 +84,9 @@ These are hard rules. A change that violates one is wrong even if it compiles an
   `Rfc2898DeriveBytes`, `RandomNumberGenerator`). Never roll custom crypto (no custom
   ciphers, no custom MAC, no XOR "encryption"). **Exception:** the *settings password* (not
   files) is protected with Windows **DPAPI** (`ProtectedData`, `CurrentUser`) in the UI —
-  it's framework-provided (no NuGet) and never touches file encryption.
+  it's framework-provided (no NuGet) and never touches file encryption. (The UI also uses the
+  OS **Windows Hello** prompt — `UserConsentVerifier` — purely as a step-up auth gate before a
+  password change; it's framework/OS-provided and likewise never touches file encryption.)
 - **Fail closed.** Any error on unlock (wrong password, tampered/corrupt file, bad format)
   must reject and write nothing — the source file is left exactly as it was. A wrong password
   and a tampered file are indistinguishable (both fail the GCM tag) → `WrongPasswordException`.

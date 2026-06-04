@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Windows.Security.Credentials.UI;
 using FileLock.Core;
 
 namespace FileLock.UI;
@@ -21,16 +22,63 @@ public partial class MainWindow : Window
     private readonly LockToggleService _service = new(App.BaseDir);
     private bool _busy;
 
-    public MainWindow()
+    public MainWindow(string? notice = null)
     {
         InitializeComponent();
         StorageHint.Text = _service.Backups.BackupDirectory;
         StorageHint.ToolTip = _service.Backups.BackupDirectory;
 
         if (_settings.HasPassword)
-            SetStatus("A password is set. Drop a file to lock or unlock it.", NormalText);
+            ShowMainView();
         else
-            SetStatus("Set a password to get started.", NormalText);
+            ShowPasswordView(isChange: false);
+
+        // An optional heads-up from the launcher (e.g. a --password passed with no files),
+        // shown in whichever view is currently up.
+        if (!string.IsNullOrEmpty(notice))
+        {
+            if (_settings.HasPassword)
+                SetStatus(notice, NormalText);
+            else
+                SetSetupStatus(notice, NormalText);
+        }
+    }
+
+    // ── View switching ───────────────────────────────────────────────────────────
+
+    private void ShowPasswordView(bool isChange)
+    {
+        PasswordInput.Clear();
+        ConfirmInput.Clear();
+        SetSetupStatus(string.Empty, NormalText);
+
+        if (isChange)
+        {
+            PasswordHeading.Text = "Change your password";
+            PasswordSubtext.Text = "Enter a new password below. It's stored encrypted in this app's folder.";
+            SaveButton.Content = "Save password";
+            CancelButton.Visibility = Visibility.Visible;
+            ChangeNote.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PasswordHeading.Text = "Set your password";
+            PasswordSubtext.Text = "You'll use this every time you lock or unlock a file. It's stored encrypted in this app's folder.";
+            SaveButton.Content = "Set password";
+            CancelButton.Visibility = Visibility.Collapsed;
+            ChangeNote.Visibility = Visibility.Collapsed;
+        }
+
+        MainView.Visibility = Visibility.Collapsed;
+        PasswordView.Visibility = Visibility.Visible;
+        PasswordInput.Focus();
+    }
+
+    private void ShowMainView()
+    {
+        PasswordView.Visibility = Visibility.Collapsed;
+        MainView.Visibility = Visibility.Visible;
+        SetStatus("A password is set. Drop a file to lock or unlock it.", NormalText);
     }
 
     // ── Password setup ───────────────────────────────────────────────────────────
@@ -42,13 +90,19 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrEmpty(pw))
         {
-            SetStatus("Enter a password.", ErrorText);
+            SetSetupStatus("Enter a password.", ErrorText);
+            PasswordInput.Focus();
+            return;
+        }
+        if (PasswordPolicy.Validate(pw) is string policyError)
+        {
+            SetSetupStatus(policyError, ErrorText);
             PasswordInput.Focus();
             return;
         }
         if (pw != confirm)
         {
-            SetStatus("The two passwords don't match.", ErrorText);
+            SetSetupStatus("The two passwords don't match.", ErrorText);
             ConfirmInput.Focus();
             return;
         }
@@ -58,11 +112,69 @@ public partial class MainWindow : Window
             _settings.SetPassword(pw);
             PasswordInput.Clear();
             ConfirmInput.Clear();
-            SetStatus("✅ Password saved. Drop a file to lock or unlock it.", OkText);
+            ShowMainView();
         }
         catch (Exception ex)
         {
-            SetStatus("Couldn't save the password: " + ex.Message, ErrorText);
+            SetSetupStatus("Couldn't save the password: " + ex.Message, ErrorText);
+        }
+    }
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Cancel is only reachable while changing an existing password.
+        ShowMainView();
+    }
+
+    private async void ChangePasswordButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy)
+            return;
+
+        // Step-up auth: re-verify it's really the signed-in user before letting them
+        // change the master password. If Windows Hello isn't set up, we trust the
+        // account (our standing philosophy) and let the change proceed.
+        ChangePasswordButton.IsEnabled = false;
+        try
+        {
+            if (!await VerifyUserAsync())
+            {
+                SetStatus("Password change canceled.", NormalText);
+                return;
+            }
+        }
+        finally
+        {
+            ChangePasswordButton.IsEnabled = true;
+        }
+
+        ShowPasswordView(isChange: true);
+    }
+
+    /// <summary>
+    /// Asks Windows Hello (PIN / fingerprint / face) to confirm the current user.
+    /// Returns true if verified — or if Hello isn't available, in which case we fall
+    /// back to trusting the signed-in account rather than blocking the change.
+    /// </summary>
+    private static async Task<bool> VerifyUserAsync()
+    {
+        try
+        {
+            UserConsentVerifierAvailability availability =
+                await UserConsentVerifier.CheckAvailabilityAsync();
+            if (availability != UserConsentVerifierAvailability.Available)
+                return true;
+
+            UserConsentVerificationResult result =
+                await UserConsentVerifier.RequestVerificationAsync(
+                    "Verify it's you to change the FileLock password.");
+            return result == UserConsentVerificationResult.Verified;
+        }
+        catch
+        {
+            // If the Hello prompt can't be shown for any reason, don't lock the user
+            // out of their own setting — fall back to the trusted-account assumption.
+            return true;
         }
     }
 
@@ -70,8 +182,12 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = (!_busy && e.Data.GetDataPresent(DataFormats.FileDrop)) ? DragDropEffects.Copy : DragDropEffects.None;
-        if (e.Effects == DragDropEffects.Copy)
+        bool canDrop = !_busy && _settings.HasPassword
+            && MainView.Visibility == Visibility.Visible
+            && e.Data.GetDataPresent(DataFormats.FileDrop);
+
+        e.Effects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
+        if (canDrop)
         {
             DropZone.BorderBrush = ActiveBorder;
             DropZone.Background = ActiveFill;
@@ -100,16 +216,16 @@ public partial class MainWindow : Window
         if (_busy || !e.Data.GetDataPresent(DataFormats.FileDrop))
             return;
 
+        if (!_settings.HasPassword)
+        {
+            ShowPasswordView(isChange: false);
+            SetSetupStatus("Set a password first, then drop the file again.", ErrorText);
+            return;
+        }
+
         var paths = (string[])e.Data.GetData(DataFormats.FileDrop)!;
         if (paths.Length == 0)
             return;
-
-        if (!_settings.HasPassword)
-        {
-            SetStatus("Set a password first, then drop the file again.", ErrorText);
-            PasswordInput.Focus();
-            return;
-        }
 
         string password = _settings.GetPassword();
         await RunToggleAsync(paths, password);
@@ -196,9 +312,7 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        PasswordInput.IsEnabled = !busy;
-        ConfirmInput.IsEnabled = !busy;
-        SaveButton.IsEnabled = !busy;
+        ChangePasswordButton.IsEnabled = !busy;
         Cursor = busy ? Cursors.Wait : Cursors.Arrow;
     }
 
@@ -206,6 +320,12 @@ public partial class MainWindow : Window
     {
         StatusText.Text = message;
         StatusText.Foreground = color;
+    }
+
+    private void SetSetupStatus(string message, Brush color)
+    {
+        SetupStatus.Text = message;
+        SetupStatus.Foreground = color;
     }
 
     private static void RevealInExplorer(string path)

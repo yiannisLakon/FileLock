@@ -1,4 +1,5 @@
 using System.Windows;
+using FileLock.Core;
 
 namespace FileLock.UI;
 
@@ -25,6 +26,12 @@ public partial class PasswordPromptWindow : Window
         if (string.IsNullOrEmpty(pw))
         {
             ShowError("Enter a password.");
+            PasswordInput.Focus();
+            return;
+        }
+        if (PasswordPolicy.Validate(pw) is string policyError)
+        {
+            ShowError(policyError);
             PasswordInput.Focus();
             return;
         }

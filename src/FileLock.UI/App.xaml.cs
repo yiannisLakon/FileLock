@@ -28,12 +28,31 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Hard floor: we build and test against Windows 10 version 2004 (build 19041) —
+        // it mirrors the UI's TargetFramework (net10.0-windows10.0.19041.0). On anything
+        // older, stop with a friendly message instead of failing later in a confusing way.
+        // Covers both launch modes since it runs before the GUI/headless split below.
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            MessageBox.Show(
+                "FileLock needs Windows 10 (version 2004) or Windows 11.\n\n" +
+                "This PC is running an older version of Windows, so FileLock can't run here. " +
+                "Updating Windows will fix it.",
+                "FileLock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+
         (string[] files, string? cliPassword) = ParseArgs(e.Args);
 
         if (files.Length == 0)
         {
-            // Interactive launch → open the settings / control-panel window.
-            var window = new MainWindow();
+            // Interactive launch → open the settings / control-panel window. A --password
+            // with no files can't do anything, so flag it rather than ignoring it silently.
+            string? notice = cliPassword is not null
+                ? "No files were given, so the command-line password was ignored."
+                : null;
+            var window = new MainWindow(notice);
             MainWindow = window;
             window.Show();
             return;
@@ -97,6 +116,13 @@ public partial class App : Application
     private void RunHeadless(string[] files, string? cliPassword)
     {
         var settings = new SettingsStore(BaseDir);
+
+        // A one-off CLI password that differs from the saved default is a footgun: files
+        // locked with it won't reopen with the saved default. Detect it *before* resolving,
+        // since resolving may save the CLI password as the default when none exists yet.
+        bool oneOffPassword = !string.IsNullOrEmpty(cliPassword) && settings.HasPassword
+            && !string.Equals(settings.GetPassword(), cliPassword, StringComparison.Ordinal);
+
         string? password = ResolvePassword(settings, cliPassword);
         if (password is null)
         {
@@ -127,7 +153,18 @@ public partial class App : Application
         }
 
         string message = Summarize(files.Length, locked, unlocked, failures, last);
-        ShowBalloonAndExit(message, isError: failures.Count > 0);
+        bool warn = failures.Count > 0;
+
+        // Only locking creates the footgun — those files now need the one-off password to open.
+        if (oneOffPassword && locked > 0)
+        {
+            message += locked == 1
+                ? "\n⚠ Locked with a one-off password — this file won't open with your saved password."
+                : $"\n⚠ Locked {locked} with a one-off password — they won't open with your saved password.";
+            warn = true;
+        }
+
+        ShowBalloonAndExit(message, isError: warn);
     }
 
     /// <summary>
@@ -144,6 +181,12 @@ public partial class App : Application
     {
         if (!string.IsNullOrEmpty(cliPassword))
         {
+            if (PasswordPolicy.Validate(cliPassword) is string error)
+            {
+                // Don't lock files with a password that breaks policy — refuse the run.
+                MessageBox.Show(error, "FileLock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
+            }
             if (!settings.HasPassword)
                 TrySave(settings, cliPassword);
             return cliPassword;

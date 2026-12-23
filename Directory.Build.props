@@ -17,4 +17,10 @@
     <Deterministic>true</Deterministic>
   </PropertyGroup>
 
+  <!-- Ship Release pdb-free (repo-wide convention). Keep Debug symbols for local debugging. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
 </Project>
